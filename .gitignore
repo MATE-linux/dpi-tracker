@@ -1,0 +1,36 @@
+# Виртуальные окружения (uv / venv)
+.venv/
+venv/
+env/
+
+# Кэш Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Кэш и временные файлы Flet
+.flet/
+build/
+dist/
+
+# Локальное окружение Nix / devenv
+.devenv/
+.direnv/
+result
+result-*
+
+# Документация и исследования (не для репозитория)
+От DNS-запроса до RST-пакета_ Практическое руководство по обнаружению блокировок РКН для разработчиков сканеров.md
+
+# Переменные окружения и секреты
+.env
+.env.local
+
+# Настройки IDE и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
