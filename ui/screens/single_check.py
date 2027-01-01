@@ -108,6 +108,7 @@ class SingleCheckScreen:
                     color=ft.Colors.GREY_500,
                 ),
                 ft.Divider(),
+                # ВАЖНО: БЕЗ wrap=True, т.к. у domain_input стоит expand=True
                 ft.Row([self.domain_input, self.check_button], spacing=10),
                 self._progress_row,
                 ft.Divider(),
@@ -198,6 +199,10 @@ class SingleCheckScreen:
         return list(grouped.values())
 
     def _render_result(self, domain: str, result, registry_data: Optional[dict] = None):
+        # Безопасное определение ширины с фолбэком на компактный режим
+        w = self.page.width or getattr(getattr(self.page, "window", None), "width", None) or 400
+        is_narrow = w < 760
+
         status = result.quick_status
         if status == QuickStatus.ACCESSIBLE:
             icon, status_text, status_color = ft.Icons.CHECK_CIRCLE, "✅ Доступен", ft.Colors.GREEN
@@ -212,56 +217,99 @@ class SingleCheckScreen:
         else:
             icon, status_text, status_color = ft.Icons.QUESTION_MARK, f"⚠️ {getattr(status, 'value', str(status))}", ft.Colors.GREY_500
 
-        # === Определяем страну назначения (до создания main_card) ===
+        # === Определяем страну назначения ===
         working_ips = getattr(result, "working_ips", []) or []
         blocked_ips = getattr(result, "blocked_ips", []) or []
-        # Приоритет: рабочие IP, если их нет - заблокированные (чтобы показать заглушку)
         target_ips = working_ips if working_ips else blocked_ips
         country_display = get_country_summary(target_ips)
         primary_ip = target_ips[0] if target_ips else ""
 
-        # === Чистая сборка правой колонки «Маршрут» без None ===
-        route_controls = [
-            ft.Text("Маршрут:", size=11, color=ft.Colors.GREY_500, text_align=ft.TextAlign.RIGHT),
-            ft.Text(country_display, size=15, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.RIGHT),
-        ]
-        if primary_ip:
-            route_controls.append(
-                ft.Text(
-                    primary_ip,
-                    size=11,
-                    font_family="monospace",
-                    color=ft.Colors.GREY_500,
-                    text_align=ft.TextAlign.RIGHT,
-                )
+        # === Сборка шапки main_card: адаптивно под ширину ===
+        if is_narrow:
+            # Узкий экран (<760px): шапка в две строки
+            header_top = ft.Row(
+                [
+                    ft.Icon(icon, size=40, color=status_color),
+                    ft.Column(
+                        [
+                            ft.Text(domain, size=20, weight=ft.FontWeight.BOLD),
+                            ft.Text(
+                                status_text,
+                                size=15,
+                                color=status_color,
+                                weight=ft.FontWeight.W_500,
+                            ),
+                        ],
+                        spacing=2,
+                        expand=True,  # OK: родительский Row НЕ имеет wrap=True
+                    ),
+                ],
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                # строго БЕЗ wrap=True
             )
+            # Плашка маршрута вертикальным Column на всю ширину карточки
+            route_lines = [ft.Text(f"Маршрут: {country_display}", size=13, weight=ft.FontWeight.W_600)]
+            if primary_ip:
+                route_lines.append(
+                    ft.Text(
+                        primary_ip,
+                        size=12,
+                        font_family="monospace",
+                        color=ft.Colors.GREY_500,
+                    )
+                )
+            header_route = ft.Container(
+                content=ft.Column(route_lines, spacing=2),
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                bgcolor=ft.Colors.SURFACE_CONTAINER,
+                border_radius=6,
+                width=float("inf"),  # Занимает всю доступную ширину
+            )
+            header_controls = [header_top, header_route]
+        else:
+            # Широкий экран (>=760px): двухколоночная шапка
+            route_controls = [
+                ft.Text("Маршрут:", size=11, color=ft.Colors.GREY_500, text_align=ft.TextAlign.RIGHT),
+                ft.Text(country_display, size=15, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.RIGHT),
+            ]
+            if primary_ip:
+                route_controls.append(
+                    ft.Text(
+                        primary_ip,
+                        size=11,
+                        font_family="monospace",
+                        color=ft.Colors.GREY_500,
+                        text_align=ft.TextAlign.RIGHT,
+                    )
+                )
+            header_controls = [
+                ft.Row(
+                    [
+                        ft.Icon(icon, size=48, color=status_color),
+                        ft.Column(
+                            [
+                                ft.Text(domain, size=24, weight=ft.FontWeight.BOLD),
+                                ft.Text(status_text, size=16, color=status_color, weight=ft.FontWeight.W_500),
+                            ],
+                            spacing=4,
+                            expand=True,  # Левая колонка растягивается, выталкивая правый блок вправо
+                        ),
+                        # Убрана распорка ft.Container(expand=True) — теперь expand=True у левой колонки
+                        ft.Column(
+                            route_controls,
+                            horizontal_alignment=ft.CrossAxisAlignment.END,
+                            spacing=2,
+                        ),
+                    ],
+                    spacing=20,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            ]
 
         main_card = ft.Container(
             content=ft.Column(
-                [
-                    ft.Row(
-                        [
-                            ft.Icon(icon, size=48, color=status_color),
-                            ft.Column(
-                                [
-                                    ft.Text(domain, size=24, weight=ft.FontWeight.BOLD),
-                                    ft.Text(status_text, size=16, color=status_color, weight=ft.FontWeight.W_500),
-                                ],
-                                spacing=4,
-                            ),
-                            ft.Container(expand=True),  # <-- РАСПОРКА: сдвигает правый блок в конец
-                            # === Правый блок «Маршрут» ===
-                            ft.Column(
-                                route_controls,
-                                horizontal_alignment=ft.CrossAxisAlignment.END,
-                                spacing=2,
-                            ),
-                        ],
-                        spacing=20,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Divider(),
-                ],
+                header_controls + [ft.Divider()],
                 spacing=15,
             ),
             padding=20,
@@ -274,43 +322,92 @@ class SingleCheckScreen:
         if working_ips or blocked_ips:
             ip_summary_items = []
             if working_ips:
-                ip_summary_items.append(
-                    ft.Row(
-                        [
-                            ft.Icon(ft.Icons.CHECK_CIRCLE, size=16, color=ft.Colors.GREEN),
-                            ft.Text(f"Работают ({len(working_ips)}):", size=13, weight=ft.FontWeight.W_500),
-                            ft.Text(
-                                ", ".join(working_ips),
-                                size=12,
-                                font_family="monospace",
-                                color=ft.Colors.ON_SURFACE_VARIANT,
-                                expand=True,
-                                selectable=True,
-                            ),
-                        ],
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
+                if is_narrow:
+                    # Узкий экран: заголовок + список IP отдельной строкой
+                    ip_summary_items.append(
+                        ft.Column(
+                            [
+                                ft.Row(
+                                    [
+                                        ft.Icon(ft.Icons.CHECK_CIRCLE, size=16, color=ft.Colors.GREEN),
+                                        ft.Text(f"Работают ({len(working_ips)}):", size=13, weight=ft.FontWeight.W_500),
+                                    ],
+                                    spacing=8,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                                ft.Text(
+                                    ", ".join(working_ips),
+                                    size=12,
+                                    font_family="monospace",
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    selectable=True,
+                                ),
+                            ],
+                            spacing=4,
+                        )
                     )
-                )
+                else:
+                    ip_summary_items.append(
+                        ft.Row(
+                            [
+                                ft.Icon(ft.Icons.CHECK_CIRCLE, size=16, color=ft.Colors.GREEN),
+                                ft.Text(f"Работают ({len(working_ips)}):", size=13, weight=ft.FontWeight.W_500),
+                                ft.Text(
+                                    ", ".join(working_ips),
+                                    size=12,
+                                    font_family="monospace",
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    expand=True,
+                                    selectable=True,
+                                ),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.START,
+                        )
+                    )
             if blocked_ips:
-                ip_summary_items.append(
-                    ft.Row(
-                        [
-                            ft.Icon(ft.Icons.BLOCK, size=16, color=ft.Colors.RED),
-                            ft.Text(f"Заблокированы ({len(blocked_ips)}):", size=13, weight=ft.FontWeight.W_500),
-                            ft.Text(
-                                ", ".join(blocked_ips),
-                                size=12,
-                                font_family="monospace",
-                                color=ft.Colors.ON_SURFACE_VARIANT,
-                                expand=True,
-                                selectable=True,
-                            ),
-                        ],
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
+                if is_narrow:
+                    ip_summary_items.append(
+                        ft.Column(
+                            [
+                                ft.Row(
+                                    [
+                                        ft.Icon(ft.Icons.BLOCK, size=16, color=ft.Colors.RED),
+                                        ft.Text(f"Заблокированы ({len(blocked_ips)}):", size=13, weight=ft.FontWeight.W_500),
+                                    ],
+                                    spacing=8,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                                ft.Text(
+                                    ", ".join(blocked_ips),
+                                    size=12,
+                                    font_family="monospace",
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    selectable=True,
+                                ),
+                            ],
+                            spacing=4,
+                        )
                     )
-                )
+                else:
+                    ip_summary_items.append(
+                        ft.Row(
+                            [
+                                ft.Icon(ft.Icons.BLOCK, size=16, color=ft.Colors.RED),
+                                ft.Text(f"Заблокированы ({len(blocked_ips)}):", size=13, weight=ft.FontWeight.W_500),
+                                ft.Text(
+                                    ", ".join(blocked_ips),
+                                    size=12,
+                                    font_family="monospace",
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    expand=True,
+                                    selectable=True,
+                                ),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.START,
+                        )
+                    )
             if ip_summary_items:
                 ip_summary_card = ft.Container(
                     content=ft.Column(ip_summary_items, spacing=8),
@@ -330,7 +427,7 @@ class SingleCheckScreen:
                     [
                         ft.Icon(ft.Icons.GAVEL, size=20, color=ft.Colors.ORANGE),
                         ft.Text("В реестре РКН", size=14, weight=ft.FontWeight.W_500),
-                        ft.Container(expand=True),
+                        ft.Container(expand=True),  # Row без wrap — OK
                         ft.Text(source_text, size=12, color=ft.Colors.GREY_500),
                     ],
                     spacing=10,
@@ -422,7 +519,13 @@ class SingleCheckScreen:
                         target_str = f"{target_ms:.1f}ms" if target_ms is not None else "timeout"
                         timing_row = ft.Text(f"Baseline: {baseline_str} | Target: {target_str}", size=12, font_family="monospace", color=ft.Colors.GREY_500)
                 confidence_bar = self._build_confidence_bar(confidence, color)
-                row_items = [ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=color, size=24), ft.Text(label, size=16, weight=ft.FontWeight.W_500)]
+
+                # Собираем элементы заголовка аномалии.
+                # ВАЖНО: НЕ добавляем ft.Container(expand=True), т.к. ниже Row будет с wrap=True.
+                row_items = [
+                    ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=color, size=24),
+                    ft.Text(label, size=16, weight=ft.FontWeight.W_500),
+                ]
                 if domain_badge:
                     row_items.append(domain_badge)
                 if indirect_badge:
@@ -437,9 +540,17 @@ class SingleCheckScreen:
                             border_radius=4,
                         )
                     )
-                row_items.append(ft.Container(expand=True))
+                # Процент уверенности — в конце, без распорки
                 row_items.append(ft.Text(f"{confidence:.0%}", size=14, color=ft.Colors.GREY_500))
-                block_content = [ft.Row(row_items, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=8)]
+
+                block_content = [
+                    ft.Row(
+                        row_items,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=8,
+                        wrap=True,  # Перенос бейджей на узких экранах
+                    )
+                ]
                 if diagnosis_text:
                     block_content.append(diagnosis_text)
                 if timing_row:
@@ -546,12 +657,14 @@ class SingleCheckScreen:
             raw_json = json.dumps(raw_data, indent=2, ensure_ascii=False, default=str)
         except Exception as err:
             raw_json = f"Ошибка сериализации: {err}"
+
+        # Заголовок «JSON-дамп» — компактный, без распорки,
+        # чтобы иконка копирования не уезжала за край на 360px.
         sections.append(ft.ExpansionTile(
             title=ft.Row(
                 [
                     ft.Icon(ft.Icons.DATA_OBJECT, size=18),
                     ft.Text("JSON-дамп", size=13, weight=ft.FontWeight.W_500),
-                    ft.Container(expand=True),
                     ft.IconButton(
                         icon=ft.Icons.COPY,
                         icon_size=16,
@@ -565,12 +678,13 @@ class SingleCheckScreen:
             maintain_state=True,
             controls=[ft.Container(content=ft.Text(raw_json, size=11, font_family="monospace", selectable=True, no_wrap=False), padding=10, bgcolor=ft.Colors.SURFACE_CONTAINER, border_radius=6)]
         ))
+
+        # Главный заголовок «Инженерные данные»
         return ft.ExpansionTile(
             title=ft.Row(
                 [
                     ft.Icon(ft.Icons.CODE, size=20),
-                    ft.Text("Инженерные данные и логи", size=16, weight=ft.FontWeight.W_500),
-                    ft.Container(expand=True),
+                    ft.Text("Инженерные данные", size=14, weight=ft.FontWeight.W_500),
                     ft.IconButton(
                         icon=ft.Icons.COPY_ALL,
                         icon_size=18,
@@ -657,9 +771,15 @@ class SingleCheckScreen:
             ordered = [k for k in priority if k in details and details[k] not in (None, "", [], {})]
             ordered += [k for k in details.keys() if k not in ordered and details[k] not in (None, "", [], {})]
             body = "\n".join(f"{k}: {self._pretty_value(details[k])}" for k in ordered) if ordered else "(details пуст)"
+            # Заголовок карточки без expand=True, чтобы иконка/процент не уезжали на узких экранах
             cards.append(ft.Container(
                 content=ft.Column([
-                    ft.Row([ft.Icon(ft.Icons.BUG_REPORT, color=color, size=18), ft.Text(f"{i}. {label}", size=13, weight=ft.FontWeight.W_500), ft.Container(expand=True), ft.Text(f"{confidence:.0%}", size=12, color=ft.Colors.GREY_500), ft.Text(f"({raw_bt})", size=11, font_family="monospace", color=ft.Colors.GREY_500)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    ft.Row([
+                        ft.Icon(ft.Icons.BUG_REPORT, color=color, size=18),
+                        ft.Text(f"{i}. {label}", size=13, weight=ft.FontWeight.W_500),
+                        ft.Text(f"{confidence:.0%}", size=12, color=ft.Colors.GREY_500),
+                        ft.Text(f"({raw_bt})", size=11, font_family="monospace", color=ft.Colors.GREY_500),
+                    ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
                     ft.Text(body, size=11, font_family="monospace", selectable=True)
                 ], spacing=6),
                 padding=10, border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), border_radius=6

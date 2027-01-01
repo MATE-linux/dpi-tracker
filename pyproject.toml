@@ -11,3 +11,11 @@ dependencies = [
     "httpx[http2]>=0.29.0",
     "maxminddb>=3.3.0",
 ]
+
+[tool.flet]
+org = "ru.mate"
+product = "DPI Tracker"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.ACCESS_NETWORK_STATE" = true

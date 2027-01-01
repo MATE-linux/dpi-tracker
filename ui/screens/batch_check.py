@@ -72,7 +72,6 @@ class BatchCheckScreen:
             for name, doms in presets.items()
         ]
         self.preset_dropdown.visible = bool(presets)
-
         return ft.Column(
             [
                 ft.Text("Проверка списка доменов", size=28, weight=ft.FontWeight.BOLD),
@@ -98,6 +97,7 @@ class BatchCheckScreen:
                     spacing=10,
                     alignment=ft.MainAxisAlignment.START,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    wrap=True,  # Перенос элементов на узких экранах
                 ),
                 ft.Divider(),
                 self.result_container,
@@ -210,6 +210,16 @@ class BatchCheckScreen:
             self.page.update()
 
     def _render_results(self, results: dict):
+        # Безопасное определение ширины с фолбэком на компактный режим
+        w = self.page.width or getattr(getattr(self.page, "window", None), "width", None) or 400
+        is_narrow = w < 760
+
+        # Адаптивная ширина колонки домена:
+        # на узких экранах — 125px, на широких — 200px.
+        # Плюс overflow=ELLIPSIS и max_lines=1, чтобы длинные поддомены
+        # аккуратно обрезались многоточием и не сжимали статус справа.
+        domain_col_width = 125 if is_narrow else 200
+
         domain_rows = []
         accessible_count = 0
         partially_count = 0
@@ -239,7 +249,13 @@ class BatchCheckScreen:
             domain_rows.append(
                 ft.Row(
                     [
-                        ft.Text(domain, width=200, weight=ft.FontWeight.W_500),
+                        ft.Text(
+                            domain,
+                            width=domain_col_width,
+                            weight=ft.FontWeight.W_500,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            max_lines=1,
+                        ),
                         ft.Text(status_icon, width=24),
                         ft.Text(f"{status_text}{detail}", expand=True, size=13),
                     ],

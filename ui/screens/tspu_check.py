@@ -3,7 +3,6 @@ import flet as ft
 from ui.app_state import AppState
 from lib.site_checker import BatchChecker, SiteCheckerConfig, QuickStatus
 
-
 # Фиксированный список доменов для диагностики
 DOMAIN_GROUPS = {
     "blocked_foreign": {
@@ -81,13 +80,11 @@ class TSPUCheckScreen:
                 ft.Divider(),
                 ft.Row(
                     [
+                        # Компактная кнопка без вложенного Row —
+                        # так она не растягивается на всю ширину внутри wrap=True
                         ft.FilledButton(
-                            content=ft.Row(
-                                [
-                                    ft.Icon(ft.Icons.PLAY_ARROW),
-                                    ft.Text("Запустить проверку"),
-                                ]
-                            ),
+                            content="Запустить проверку",
+                            icon=ft.Icons.PLAY_ARROW,
                             on_click=self._on_start_check,
                         ),
                         self.progress,
@@ -95,14 +92,15 @@ class TSPUCheckScreen:
                     ],
                     alignment=ft.MainAxisAlignment.START,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    wrap=True,  # Перенос на узких экранах
                 ),
                 ft.Divider(),
                 ft.Text("Результат:", size=20, weight=ft.FontWeight.W_500),
                 self.result_container,
             ],
             spacing=20,
-            scroll=ft.ScrollMode.AUTO,  # <-- Включаем автоматическую прокрутку
-            expand=True,                # <-- Позволяем Column занять всё доступное пространство
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
         )
 
     def _on_start_check(self, e):
@@ -116,22 +114,18 @@ class TSPUCheckScreen:
             "Идёт диагностика... это займёт несколько секунд", italic=True
         )
         self.page.update()
-
         try:
             domains = []
             for group in DOMAIN_GROUPS.values():
                 domains.extend(group.keys())
-
             config = SiteCheckerConfig.quick(
                 concurrency={"max_domains": len(domains)},
                 tls={"cross_sni_enabled": False},
             )
             checker = BatchChecker(config=config)
             results = await checker.check_domains(domains)
-
             verdict = self._make_verdict(results.results)
             self._render_results(results.results, verdict)
-
             self.status_text.value = (
                 f"Проверено за {results.total_elapsed_ms:.0f} мс"
             )
@@ -156,7 +150,6 @@ class TSPUCheckScreen:
             1 for d in DOMAIN_GROUPS["accessible_foreign"] if is_up(d)
         )
         russian_up = sum(1 for d in DOMAIN_GROUPS["russian"] if is_up(d))
-
         total_blocked_foreign = len(DOMAIN_GROUPS["blocked_foreign"])
         total_accessible_foreign = len(DOMAIN_GROUPS["accessible_foreign"])
         total_russian = len(DOMAIN_GROUPS["russian"])
@@ -233,6 +226,9 @@ class TSPUCheckScreen:
         }
 
     def _render_results(self, results: dict, verdict: dict):
+        # Режим вёрстки определяется исключительно по ширине страницы
+        is_narrow = self.page.width is not None and self.page.width < 520
+
         verdict_block = ft.Container(
             content=ft.Column(
                 [
@@ -247,6 +243,7 @@ class TSPUCheckScreen:
                             ),
                         ],
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        wrap=True,
                     ),
                     ft.Text(verdict["description"], size=14),
                 ],
@@ -290,21 +287,51 @@ class TSPUCheckScreen:
                         f" — {r.block_type.value}" if r.block_type else ""
                     )
 
-                domain_rows.append(
-                    ft.Row(
+                if is_narrow:
+                    # Узкий экран (<520px): двухстрочная вёрстка,
+                    # чтобы длинный статус (например, "недоступен — tls_handshake_timeout")
+                    # не рвался по 2–3 буквы в столбик.
+                    name_row = ft.Row(
                         [
-                            ft.Text(f"{icon} {name}", width=160),
-                            ft.Text(status_icon, width=24),
                             ft.Text(
-                                f"{status_text}{detail}",
-                                size=13,
+                                f"{icon} {name}",
+                                weight=ft.FontWeight.W_500,
                                 expand=True,
                             ),
+                            ft.Text(status_icon),
                         ],
-                        alignment=ft.MainAxisAlignment.START,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        # строго БЕЗ wrap=True — внутри Column это не нужно
                     )
-                )
+                    status_line = ft.Text(
+                        f"{status_text}{detail}",
+                        size=12,
+                        color=_COLOR_ON_SURFACE_VARIANT,
+                    )
+                    domain_rows.append(
+                        ft.Column(
+                            [name_row, status_line],
+                            spacing=2,
+                        )
+                    )
+                else:
+                    # Широкий экран: однострочная вёрстка
+                    domain_rows.append(
+                        ft.Row(
+                            [
+                                ft.Text(f"{icon} {name}", width=160),
+                                ft.Text(status_icon, width=24),
+                                ft.Text(
+                                    f"{status_text}{detail}",
+                                    size=13,
+                                    expand=True,
+                                ),
+                            ],
+                            alignment=ft.MainAxisAlignment.START,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            # строго БЕЗ wrap=True — Expanded внутри Wrap ломает расчёт
+                        )
+                    )
             domain_rows.append(ft.Container(height=8))
 
         domains_block = ft.Container(

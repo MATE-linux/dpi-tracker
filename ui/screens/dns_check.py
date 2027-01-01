@@ -1,12 +1,12 @@
 import asyncio
 import csv
 import enum
+import io
 import json
 from datetime import datetime
 from itertools import groupby
 from pathlib import Path
 from typing import Any, List, Optional
-
 import flet as ft
 from ui.app_state import AppState
 from lib.paths import get_exports_dir
@@ -38,14 +38,12 @@ class DNSCheckScreen:
             except Exception:
                 pass
         self.export_dir = get_exports_dir()
-
         self.preset_dropdown = ft.Dropdown(
             label="Пресет",
             width=210,
             options=[],
             on_select=self._on_preset_selected,
         )
-
         # === Ввод доменов ===
         self.domains_input = ft.TextField(
             label="Домены",
@@ -177,6 +175,44 @@ class DNSCheckScreen:
         ]
         self.preset_dropdown.visible = bool(presets)
 
+        # Безопасное определение ширины с фолбэком на компактный режим
+        w = self.page.width or getattr(getattr(self.page, "window", None), "width", None) or 400
+        is_narrow = w < 760
+
+        if is_narrow:
+            # Узкий экран (<760px): кнопки НАД текстовым полем.
+            # Снимаем expand=True у domains_input, чтобы не было конфликта
+            # высоты внутри вертикального scrollable Column.
+            self.domains_input.expand = False
+            input_block = ft.Column(
+                [
+                    ft.Row(
+                        [
+                            self.load_file_button,
+                            self.preset_dropdown,
+                            self.example_button,
+                        ],
+                        spacing=10,
+                        wrap=True,  # Перенос кнопок на узких экранах
+                    ),
+                    self.domains_input,
+                ],
+                spacing=10,
+            )
+        else:
+            # Широкий экран (>=760px): исходная двухколоночная вёрстка
+            self.domains_input.expand = True
+            input_block = ft.Row(
+                [
+                    ft.Container(content=self.domains_input, expand=True),
+                    ft.Column(
+                        [self.load_file_button, self.preset_dropdown, self.example_button],
+                        spacing=10,
+                    ),
+                ],
+                spacing=10,
+            )
+
         return ft.Column(
             [
                 ft.Text("Диагностика DNS", size=28, weight=ft.FontWeight.BOLD),
@@ -186,16 +222,7 @@ class DNSCheckScreen:
                     color=ft.Colors.GREY_500,
                 ),
                 ft.Divider(),
-                ft.Row(
-                    [
-                        ft.Container(content=self.domains_input, expand=True),
-                        ft.Column(
-                            [self.load_file_button, self.preset_dropdown, self.example_button],
-                            spacing=10,
-                        ),
-                    ],
-                    spacing=10,
-                ),
+                input_block,
                 ft.Row(
                     [
                         self.check_button,
@@ -204,7 +231,7 @@ class DNSCheckScreen:
                         self.export_json_button,
                     ],
                     spacing=10,
-                    wrap=True,
+                    wrap=True,  # Перенос кнопок на узких экранах
                 ),
                 self.progress_bar,
                 self.status_text,
@@ -644,28 +671,49 @@ class DNSCheckScreen:
             pass
 
     # ============================================================
-    # Экспорт
+    # Экспорт (адаптивно под мобильные и десктопные платформы)
     # ============================================================
     async def _export_csv(self, e):
         if not self.results:
             self._set_status("Нет результатов для экспорта", ft.Colors.ORANGE)
             return
         try:
-            path = self._next_export_path("csv")
-            with path.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["Домен", "Статус", "Резолвер", "IP-адреса", "Ошибка/детали"])
-                for res in self.results:
-                    writer.writerow(
-                        [
-                            self._get_domain(res),
-                            self._get_status_label(res),
-                            self._get_resolver(res),
-                            self._get_ips(res),
-                            self._get_error(res),
-                        ]
-                    )
-            self._set_status(f"CSV сохранён: {path}", ft.Colors.GREEN)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            # Формируем CSV в память через StringIO
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(["Домен", "Статус", "Резолвер", "IP-адреса", "Ошибка/детали"])
+            for res in self.results:
+                writer.writerow(
+                    [
+                        self._get_domain(res),
+                        self._get_status_label(res),
+                        self._get_resolver(res),
+                        self._get_ips(res),
+                        self._get_error(res),
+                    ]
+                )
+            csv_bytes = buf.getvalue().encode("utf-8-sig")
+
+            is_mobile = self.page.platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS)
+            if is_mobile:
+                # Мобильная платформа: системный диалог сохранения через FilePicker
+                saved_path = await self.file_picker.save_file(
+                    dialog_title="Сохранить CSV-отчёт",
+                    file_name=f"dns_check_{timestamp}.csv",
+                    file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["csv"],
+                    bytes=csv_bytes,
+                )
+                if not saved_path:
+                    self._set_status("Экспорт CSV отменён", ft.Colors.ORANGE)
+                    return
+                self._set_status(f"CSV сохранён: {saved_path}", ft.Colors.GREEN)
+            else:
+                # Десктоп: запись в файл в export_dir
+                path = self._next_export_path("csv")
+                path.write_bytes(csv_bytes)
+                self._set_status(f"CSV сохранён: {path}", ft.Colors.GREEN)
         except Exception as err:
             self._set_status(f"Ошибка экспорта CSV: {err}", ft.Colors.RED)
 
@@ -674,14 +722,32 @@ class DNSCheckScreen:
             self._set_status("Нет результатов для экспорта", ft.Colors.ORANGE)
             return
         try:
-            path = self._next_export_path("json")
-            # Если дамп уже собран — пишем его как есть, иначе собираем заново.
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             payload = self._raw_json
             if not payload:
                 payload = json.dumps(
                     self._build_report(), indent=2, ensure_ascii=False, default=str
                 )
-            path.write_text(payload, encoding="utf-8")
-            self._set_status(f"JSON сохранён: {path}", ft.Colors.GREEN)
+            json_bytes = payload.encode("utf-8")
+
+            is_mobile = self.page.platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS)
+            if is_mobile:
+                # Мобильная платформа: системный диалог сохранения через FilePicker
+                saved_path = await self.file_picker.save_file(
+                    dialog_title="Сохранить JSON-отчёт",
+                    file_name=f"dns_check_{timestamp}.json",
+                    file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["json"],
+                    bytes=json_bytes,
+                )
+                if not saved_path:
+                    self._set_status("Экспорт JSON отменён", ft.Colors.ORANGE)
+                    return
+                self._set_status(f"JSON сохранён: {saved_path}", ft.Colors.GREEN)
+            else:
+                # Десктоп: запись в файл в export_dir
+                path = self._next_export_path("json")
+                path.write_bytes(json_bytes)
+                self._set_status(f"JSON сохранён: {path}", ft.Colors.GREEN)
         except Exception as err:
             self._set_status(f"Ошибка экспорта JSON: {err}", ft.Colors.RED)

@@ -13,16 +13,7 @@ from lib.rkn_registry import RKNRegistry, read_registry_settings
 
 
 async def _safe_prefs_get(prefs, key: str, default=None, attempts: int = 3):
-    """prefs.get, который НЕ роняет сессию.
-
-    SharedPreferences ходят через invoke_method с 10-секундным таймаутом:
-    если Flutter-движок занят/перезапускает view (софтверный рендеринг,
-    медленный старт, закрытие окна), ответ не приходит и invoke бросает
-    RuntimeError. Раньше он умирал в main() и убивал ВСЮ сессию — в логе
-    это выглядит как «Unhandled error in main() handler» ->
-    FlutterEngineRemoveView 'kInvalidArguments' -> приложение падает в шелл.
-    Теперь: до 3 попыток с паузой, затем — значение по умолчанию.
-    """
+    """prefs.get, который НЕ роняет сессию."""
     for attempt in range(1, attempts + 1):
         try:
             return await prefs.get(key)
@@ -38,16 +29,12 @@ async def _safe_prefs_get(prefs, key: str, default=None, attempts: int = 3):
 
 
 async def main(page: ft.Page):
-
-
-
     page.title = "DPI Tracker"
-    page.window.width = 1200
-    page.window.height = 800
+    if page.platform not in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS):
+        page.window.width = 1200
+        page.window.height = 800
 
     state = AppState(page)
-    # prefs ходят через invoke_method: если движок занят/умирает, RuntimeError
-    # отсюда раньше валил всю сессию (приложение падало в шелл). Переживаем.
     try:
         await state.load_state()
     except Exception as err:
@@ -59,15 +46,8 @@ async def main(page: ft.Page):
             flush=True,
         )
 
-    # saved_ui_mode: None (первый запуск) -> /startup, иначе -> /dashboard.
-    # НЕ используем state.ui_mode (там дефолт "basic" — всегда truthy).
     saved_ui_mode = await _safe_prefs_get(state.prefs, "ui_mode")
 
-    # === Реестр РКН: один общий экземпляр на всё приложение ===
-    # Экраны берут state.rkn_registry — загрузка идёт один раз, а не на каждом экране.
-    # ВАЖНО: настройки реестра читаем прямо из prefs, НЕ полагаясь на
-    # атрибуты AppState (в вашем app_state.py их нет — там падало с
-    # AttributeError: 'AppState' object has no attribute 'registry_ttl_hours').
     registry = RKNRegistry()
     state.rkn_registry = registry
     reg_cfg = await read_registry_settings(state.prefs)
@@ -76,8 +56,6 @@ async def main(page: ft.Page):
     if reg_cfg["mirror_url"]:
         registry.set_mirrors([reg_cfg["mirror_url"]])
 
-    # Фоновая загрузка/обновление реестра при старте (UI не блокируется).
-    # Если базы нет или она устарела — скачается; если свежая — нет.
     if registry.enabled:
         asyncio.create_task(registry.ensure_loaded())
 
@@ -90,35 +68,6 @@ async def main(page: ft.Page):
         "dns": DNSCheckScreen(page, state),
         "settings": SettingsScreen(page, state),
     }
-
-    def route_change(e):
-        # ЗАЩИТА ОТ «ЗАВИСАНИЙ»: если построение экрана упало с исключением,
-        # раньше приложение молча умирало для пользователя — views были
-        # очищены, а новый вид не отправлялся (page.update() не выполнялся):
-        # окно переставало отвечать, и оставалось только его закрыть.
-        # Теперь ошибка печатается в консоль И показывается на экране,
-        # а навигация остаётся живой.
-        screen_name = e.route.lstrip("/")
-        try:
-            _route_change_inner(e, screen_name)
-        except Exception as err:
-            import traceback
-
-            tb = traceback.format_exc()
-            print(f"\n❌ Ошибка открытия экрана «{screen_name}»: {err}\n{tb}", flush=True)
-            try:
-                page.views.clear()
-                page.views.append(
-                    ft.View(
-                        route=e.route,
-                        controls=[
-                            _error_view(screen_name, err, tb),
-                        ],
-                    )
-                )
-                page.update()
-            except Exception:
-                pass
 
     def _error_view(screen_name: str, err: Exception, tb: str) -> ft.Control:
         return ft.Container(
@@ -169,60 +118,144 @@ async def main(page: ft.Page):
             padding=20,
         )
 
-    def _route_change_inner(e, screen_name):
+    def _is_mobile_layout() -> bool:
+        if page.platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS):
+            return True
+        return page.width is not None and page.width < 650
+
+    def _on_nav_change(ev):
+        routes = ["dashboard", "tspu", "single", "batch", "dns", "settings"]
+        page.navigate(f"/{routes[ev.control.selected_index]}")
+
+    def get_screen_index(screen_name):
+        screen_names = ["dashboard", "tspu", "single", "batch", "dns", "settings"]
+        return screen_names.index(screen_name) if screen_name in screen_names else 0
+
+    def _route_change_inner(route_str: str, screen_name: str):
         page.views.clear()
 
         if screen_name not in screens:
             screen_name = "dashboard" if saved_ui_mode else "startup"
 
         screen = screens[screen_name]
+        mobile = _is_mobile_layout()
+        nav_bar = None
 
-        # Если это главный интерфейс, добавляем NavigationRail
         if screen_name != "startup":
-            controls = [
-                ft.Row(
-                    [
-                        ft.NavigationRail(
-                            selected_index=get_screen_index(screen_name),
-                            label_type=ft.NavigationRailLabelType.ALL,
-                            min_width=75,
-                            min_extended_width=150,
-                            destinations=[
-                                ft.NavigationRailDestination(icon=ft.Icons.DASHBOARD_OUTLINED, selected_icon=ft.Icons.DASHBOARD, label="Дашборд"),
-                                ft.NavigationRailDestination(icon=ft.Icons.SHIELD_OUTLINED, selected_icon=ft.Icons.SHIELD, label="ТСПУ"),
-                                ft.NavigationRailDestination(icon=ft.Icons.SEARCH_OUTLINED, selected_icon=ft.Icons.SEARCH, label="Домен"),
-                                ft.NavigationRailDestination(icon=ft.Icons.LIST_ALT_OUTLINED, selected_icon=ft.Icons.LIST_ALT, label="Список"),
-                                ft.NavigationRailDestination(icon=ft.Icons.DNS_OUTLINED, selected_icon=ft.Icons.DNS, label="DNS"),
-                                ft.NavigationRailDestination(icon=ft.Icons.SETTINGS_OUTLINED, selected_icon=ft.Icons.SETTINGS, label="Настройки"),
-                            ],
-                            on_change=lambda ev: page.navigate(f"/{['dashboard', 'tspu', 'single', 'batch', 'dns', 'settings'][ev.control.selected_index]}"),
+            if mobile:
+                controls = [
+                    ft.SafeArea(
+                        content=ft.Container(
+                            content=screen.build(),
+                            expand=True,
+                            padding=12,
                         ),
-                        ft.VerticalDivider(width=1),
-                        ft.Container(content=screen.build(), expand=True, padding=20),
+                        expand=True,
+                    )
+                ]
+                nav_bar = ft.NavigationBar(
+                    selected_index=get_screen_index(screen_name),
+                    label_behavior=ft.NavigationBarLabelBehavior.ONLY_SHOW_SELECTED,
+                    destinations=[
+                        ft.NavigationBarDestination(icon=ft.Icons.DASHBOARD_OUTLINED, selected_icon=ft.Icons.DASHBOARD, label="Дашборд"),
+                        ft.NavigationBarDestination(icon=ft.Icons.SHIELD_OUTLINED, selected_icon=ft.Icons.SHIELD, label="ТСПУ"),
+                        ft.NavigationBarDestination(icon=ft.Icons.SEARCH_OUTLINED, selected_icon=ft.Icons.SEARCH, label="Домен"),
+                        ft.NavigationBarDestination(icon=ft.Icons.LIST_ALT_OUTLINED, selected_icon=ft.Icons.LIST_ALT, label="Список"),
+                        ft.NavigationBarDestination(icon=ft.Icons.DNS_OUTLINED, selected_icon=ft.Icons.DNS, label="DNS"),
+                        ft.NavigationBarDestination(icon=ft.Icons.SETTINGS_OUTLINED, selected_icon=ft.Icons.SETTINGS, label="Настройки"),
                     ],
-                    expand=True,
+                    on_change=_on_nav_change,
                 )
-            ]
+
+            else:
+                controls = [
+                    ft.Row(
+                        [
+                            ft.NavigationRail(
+                                selected_index=get_screen_index(screen_name),
+                                label_type=ft.NavigationRailLabelType.ALL,
+                                min_width=75,
+                                min_extended_width=150,
+                                destinations=[
+                                    ft.NavigationRailDestination(icon=ft.Icons.DASHBOARD_OUTLINED, selected_icon=ft.Icons.DASHBOARD, label="Дашборд"),
+                                    ft.NavigationRailDestination(icon=ft.Icons.SHIELD_OUTLINED, selected_icon=ft.Icons.SHIELD, label="ТСПУ"),
+                                    ft.NavigationRailDestination(icon=ft.Icons.SEARCH_OUTLINED, selected_icon=ft.Icons.SEARCH, label="Домен"),
+                                    ft.NavigationRailDestination(icon=ft.Icons.LIST_ALT_OUTLINED, selected_icon=ft.Icons.LIST_ALT, label="Список"),
+                                    ft.NavigationRailDestination(icon=ft.Icons.DNS_OUTLINED, selected_icon=ft.Icons.DNS, label="DNS"),
+                                    ft.NavigationRailDestination(icon=ft.Icons.SETTINGS_OUTLINED, selected_icon=ft.Icons.SETTINGS, label="Настройки"),
+                                ],
+                                on_change=_on_nav_change,
+                            ),
+                            ft.VerticalDivider(width=1),
+                            ft.Container(content=screen.build(), expand=True, padding=20),
+                        ],
+                        expand=True,
+                    )
+                ]
         else:
-            controls = [screen.build()]
+            controls = [ft.SafeArea(content=screen.build(), expand=True)]
 
         page.views.append(
             ft.View(
-                route=e.route,
+                route=route_str,
                 controls=controls,
+                navigation_bar=nav_bar,
+                padding=0,
             )
         )
         page.update()
 
-    def get_screen_index(screen_name):
-        screen_names = ["dashboard", "tspu", "single", "batch", "dns", "settings"]
-        return screen_names.index(screen_name) if screen_name in screen_names else 0
+    def _render_route(route_str: str):
+        screen_name = route_str.lstrip("/")
+        try:
+            _route_change_inner(route_str, screen_name)
+        except Exception as err:
+            import traceback
+
+            tb = traceback.format_exc()
+            print(f"\n❌ Ошибка открытия экрана «{screen_name}»: {err}\n{tb}", flush=True)
+            try:
+                page.views.clear()
+                page.views.append(
+                    ft.View(
+                        route=route_str,
+                        controls=[
+                            _error_view(screen_name, err, tb),
+                        ],
+                    )
+                )
+                page.update()
+            except Exception:
+                pass
+
+    def route_change(e):
+        _render_route(e.route)
 
     async def view_pop(e):
-        page.views.pop()
-        top_view = page.views[-1]
-        await page.push_route(top_view.route)
+        if len(page.views) > 1:
+            page.views.pop()
+            top_view = page.views[-1]
+            await page.push_route(top_view.route)
+        elif page.route != "/dashboard" and saved_ui_mode:
+            page.navigate("/dashboard")
 
+    _last_mobile_state = _is_mobile_layout()
+
+    def _on_resize(e):
+        nonlocal _last_mobile_state
+        current_mobile = _is_mobile_layout()
+        if current_mobile != _last_mobile_state:
+            _last_mobile_state = current_mobile
+    _last_mobile_state = _is_mobile_layout()
+
+    def _on_resize(e):
+        nonlocal _last_mobile_state
+        current_mobile = _is_mobile_layout()
+        if current_mobile != _last_mobile_state:
+            _last_mobile_state = current_mobile
+            _render_route(page.route)
+
+    page.on_resize = _on_resize
     page.on_route_change = route_change
     page.on_view_pop = view_pop
 
