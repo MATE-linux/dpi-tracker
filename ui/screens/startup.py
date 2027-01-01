@@ -38,7 +38,6 @@ class StartupScreen:
             icon=ft.Icons.CLOUD_DOWNLOAD,
             on_click=self._on_update_registry,
         )
-
     def build(self):
         # Живой прогресс реестра (в т.ч. от фоновых загрузок), пока виден этот экран
         registry = getattr(self.state, "rkn_registry", None)
@@ -94,8 +93,10 @@ class StartupScreen:
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=20,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
             ),
-            alignment=ft.Alignment.CENTER,
+            padding=ft.Padding.symmetric(vertical=24, horizontal=20),
             expand=True,
         )
 
