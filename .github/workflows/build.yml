@@ -209,16 +209,13 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Prepare pyproject.toml for Android
+        run: |
+          sed -i '/aioquic/d' pyproject.toml
+          rm -f uv.lock
+
       - name: Set up Python and sync dependencies
-        run: uv sync --frozen
+        run: uv sync
 
       - name: Build Flet Android APK
         run: uv run flet build apk --arch arm64-v8a --yes --verbose
-
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dpi-tracker-android-arm64-apk
-          path: build/apk/*.apk
-          retention-days: 7
-
