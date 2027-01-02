@@ -1,9 +1,7 @@
 import asyncio
 import ipaddress
 from typing import Any, Dict, List, Optional
-
 import flet as ft
-
 from lib import geoip_helper
 from lib.geoip_updater import download_geoip_db, get_local_db_info, is_db_stale
 from lib.paths import get_app_dir
@@ -20,6 +18,16 @@ except Exception:
     RKNRegistry = None
 
 
+def _get_page_width(page: ft.Page) -> float:
+    """Безопасное получение ширины страницы с фолбэком на компактный режим."""
+    w = page.width
+    if w is None:
+        w = getattr(getattr(page, "window", None), "width", None)
+    if w is None:
+        w = 400
+    return float(w)
+
+
 class SettingsScreen:
     def __init__(self, page: ft.Page, state: AppState):
         self.page = page
@@ -30,7 +38,6 @@ class SettingsScreen:
 
     def build(self):
         self._settings = load_user_settings()
-
         registry = getattr(self.state, "rkn_registry", None)
         if registry is not None:
             try:
@@ -66,7 +73,6 @@ class SettingsScreen:
             content=self._tab_builders[self._selected_tab](),
             expand=True,
         )
-
         try:
             asyncio.create_task(self._refresh_registry_status())
         except Exception:
@@ -76,7 +82,8 @@ class SettingsScreen:
             [
                 ft.Row(
                     [
-                        ft.Text("Настройки", size=28, weight=ft.FontWeight.BOLD, expand=True),
+                        # ВАЖНО: БЕЗ expand=True, т.к. родительский Row имеет wrap=True
+                        ft.Text("Настройки", size=28, weight=ft.FontWeight.BOLD),
                         ft.OutlinedButton(
                             content="Сбросить всё",
                             icon=ft.Icons.RESTORE,
@@ -84,6 +91,7 @@ class SettingsScreen:
                         ),
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    wrap=True,  # Перенос кнопки на узких экранах
                 ),
                 ft.Divider(),
                 self._tab_buttons,
@@ -94,6 +102,9 @@ class SettingsScreen:
             expand=True,
         )
 
+    # ============================================================
+    # Служебное
+    # ============================================================
     def _save_and_notify(self, message: str = "✅ Настройки сохранены"):
         try:
             save_user_settings(self._settings)
@@ -120,13 +131,11 @@ class SettingsScreen:
 
     def _on_reset_all_settings(self, e):
         import copy
-
         self._settings = copy.deepcopy(DEFAULT_USER_SETTINGS)
         self._save_and_notify("✅ Настройки сброшены к значениям по умолчанию")
         self._select_tab(self._selected_tab)
 
     # ---------- ручные вкладки ----------
-
     def _make_tab_button(self, index: int, name: str) -> ft.Control:
         selected = index == self._selected_tab
         return ft.Container(
@@ -149,7 +158,6 @@ class SettingsScreen:
             self._tab_content.content = self._tab_builders[index]()
         except Exception as err:
             import traceback
-
             tb = traceback.format_exc()
             print(f"⚠️ Ошибка вкладки «{self._tab_names[index]}»:\n{tb}", flush=True)
             self._tab_content.content = ft.Column(
@@ -176,28 +184,45 @@ class SettingsScreen:
                 pass
 
     # ---------- 1. Вкладка «Резолверы» ----------
-
     def _build_resolvers_tab(self):
         res_cfg = self._settings["resolvers"]
         resolvers: List[str] = list(res_cfg.get("reference_resolvers", list()))
 
+        is_narrow = _get_page_width(self.page) < 760
+
+        # На узком экране поле ввода занимает всю ширину,
+        # кнопка «Добавить» — отдельной строкой ниже.
+        # На широком — поле и кнопка в одну строку.
         self._new_resolver_input = ft.TextField(
             label="Добавить эталонный резолвер (DoH или DoT)",
             hint_text="https://adguard-dns.com или dot://9.9.9.9?sni=dns.quad9.net",
-            expand=True,
+            expand=not is_narrow,  # На узком — без expand
             on_submit=self._on_add_resolver,
         )
+        add_button = ft.Button(
+            content="Добавить",
+            icon=ft.Icons.ADD,
+            on_click=self._on_add_resolver,
+        )
+        if is_narrow:
+            input_row = ft.Column(
+                [self._new_resolver_input, add_button],
+                spacing=10,
+            )
+        else:
+            input_row = ft.Row(
+                [self._new_resolver_input, add_button],
+                spacing=10,
+            )
 
         self._resolvers_list_col = ft.Column(spacing=6)
         self._rebuild_resolvers_list(resolvers)
-
         self._ref_timeout_field = ft.TextField(
             label="Таймаут на один эталон (сек)",
             value=str(res_cfg.get("per_resolver_timeout", 3.0)),
             width=220,
             keyboard_type=ft.KeyboardType.NUMBER,
         )
-
         self._fallback_indirect_sw = ft.Switch(
             label="Косвенная диагностика, если все эталонные DoH/DoT заблокированы",
             value=bool(res_cfg.get("fallback_to_indirect", True)),
@@ -210,7 +235,6 @@ class SettingsScreen:
             label="Запрашивать AAAA (IPv6) при глубокой проверке",
             value=bool(res_cfg.get("check_ipv6", False)),
         )
-
         return ft.Column(
             [
                 ft.Text("Эталонные DNS-резолверы (DoH / DoT)", size=18, weight=ft.FontWeight.W_500),
@@ -220,17 +244,7 @@ class SettingsScreen:
                     size=12,
                     color=ft.Colors.ON_SURFACE_VARIANT,
                 ),
-                ft.Row(
-                    [
-                        self._new_resolver_input,
-                        ft.Button(
-                            content="Добавить",
-                            icon=ft.Icons.ADD,
-                            on_click=self._on_add_resolver,
-                        ),
-                    ],
-                    spacing=10,
-                ),
+                input_row,
                 ft.Container(
                     content=self._resolvers_list_col,
                     padding=10,
@@ -326,26 +340,42 @@ class SettingsScreen:
         self._save_and_notify()
 
     # ---------- 2. Вкладка «Сигнатуры» ----------
-
     def _build_signatures_tab(self):
         sig_cfg = self._settings["signatures"]
         stub_ips: List[str] = list(sig_cfg.get("extra_stub_ips", list()))
 
+        is_narrow = _get_page_width(self.page) < 760
+
+        # Аналогично вкладке «Резолверы»: на узком экране поле и кнопка
+        # располагаются вертикально, на широком — в одну строку.
         self._new_stub_ip_input = ft.TextField(
             label="Добавить IP-адрес заглушки провайдера",
             hint_text="Например: 188.186.146.208 или 10.10.10.10",
-            expand=True,
+            expand=not is_narrow,  # На узком — без expand
             on_submit=self._on_add_stub_ip,
         )
+        add_button = ft.Button(
+            content="Добавить IP",
+            icon=ft.Icons.ADD,
+            on_click=self._on_add_stub_ip,
+        )
+        if is_narrow:
+            input_row = ft.Column(
+                [self._new_stub_ip_input, add_button],
+                spacing=10,
+            )
+        else:
+            input_row = ft.Row(
+                [self._new_stub_ip_input, add_button],
+                spacing=10,
+            )
 
         self._stub_ips_col = ft.Column(spacing=6)
         self._rebuild_stub_ips_list(stub_ips)
-
         self._check_bogon_sw = ft.Switch(
             label="Считать частные / bogon IP (10.x, 192.168.x, 127.x) подменой DNS",
             value=bool(sig_cfg.get("check_bogon_ips", True)),
         )
-
         conf_val = float(sig_cfg.get("min_confidence", 0.6))
         self._confidence_label = ft.Text(
             f"Минимальный порог уверенности для вердикта: {conf_val:.0%}",
@@ -359,7 +389,6 @@ class SettingsScreen:
             label="{value}",
             on_change=self._on_confidence_slide,
         )
-
         return ft.Column(
             [
                 ft.Text("Сигнатуры и пороги детекции", size=18, weight=ft.FontWeight.W_500),
@@ -368,17 +397,7 @@ class SettingsScreen:
                     size=12,
                     color=ft.Colors.ON_SURFACE_VARIANT,
                 ),
-                ft.Row(
-                    [
-                        self._new_stub_ip_input,
-                        ft.Button(
-                            content="Добавить IP",
-                            icon=ft.Icons.ADD,
-                            on_click=self._on_add_stub_ip,
-                        ),
-                    ],
-                    spacing=10,
-                ),
+                input_row,
                 ft.Container(
                     content=self._stub_ips_col,
                     padding=10,
@@ -467,10 +486,8 @@ class SettingsScreen:
         self._save_and_notify()
 
     # ---------- 3. Вкладка «Сеть» ----------
-
     def _build_network_tab(self):
         net_cfg = self._settings["network"]
-
         self._dns_timeout_field = ft.TextField(
             label="Таймаут системного DNS (сек)",
             value=str(net_cfg.get("dns_query", 3.0)),
@@ -501,7 +518,6 @@ class SettingsScreen:
             width=260,
             keyboard_type=ft.KeyboardType.NUMBER,
         )
-
         self._cross_sni_sw = ft.Switch(
             label="Активный Cross-SNI тест (разделение SNI-фильтрации и IP-блокировки)",
             value=bool(net_cfg.get("cross_sni_enabled", True)),
@@ -514,9 +530,19 @@ class SettingsScreen:
             label="Проверять замедление и обрыв на 15–20 КБ (Throttling / Data Limit)",
             value=bool(net_cfg.get("throttling_enabled", True)),
         )
+
+        # На Android без root прав захват сырых пакетов недоступен —
+        # блокируем переключатель и поясняем причину в подписи.
+        is_android = self.page.platform == ft.PagePlatform.ANDROID
+        capture_label = (
+            "Захват сырых пакетов для анализа TTL RST (недоступно на Android без root-прав)"
+            if is_android
+            else "Захват сырых пакетов для анализа TTL RST (требует root / CAP_NET_RAW)"
+        )
         self._capture_packets_sw = ft.Switch(
-            label="Захват сырых пакетов для анализа TTL RST (требует root / CAP_NET_RAW)",
-            value=bool(net_cfg.get("capture_packets", False)),
+            label=capture_label,
+            value=False if is_android else bool(net_cfg.get("capture_packets", False)),
+            disabled=is_android,
         )
 
         return ft.Column(
@@ -565,7 +591,6 @@ class SettingsScreen:
         except ValueError:
             self._show_snack("⚠️ Проверьте числовые поля таймаутов и потоков", is_error=True)
             return
-
         net = self._settings["network"]
         net["dns_query"] = dns_t
         net["tcp_connect"] = tcp_t
@@ -575,10 +600,13 @@ class SettingsScreen:
         net["cross_sni_enabled"] = bool(self._cross_sni_sw.value)
         net["quic_enabled"] = bool(self._quic_sw.value)
         net["throttling_enabled"] = bool(self._throttling_sw.value)
-        net["capture_packets"] = bool(self._capture_packets_sw.value)
+        # На Android принудительно сбрасываем флаг, даже если каким-то
+        # чудом пользователь смог его включить.
+        is_android = self.page.platform == ft.PagePlatform.ANDROID
+        net["capture_packets"] = False if is_android else bool(self._capture_packets_sw.value)
         self._save_and_notify()
-    # ---------- 4. Вкладка «Базы данных» (Реестр РКН + GeoIP) ----------
 
+    # ---------- 4. Вкладка «Базы данных» (Реестр РКН + GeoIP) ----------
     def _build_registry_tab(self):
         registry = getattr(self.state, "rkn_registry", None)
         self.registry_status = ft.Text(
@@ -593,7 +621,6 @@ class SettingsScreen:
             icon=ft.Icons.CLOUD_DOWNLOAD,
             on_click=self._on_update_registry,
         )
-
         ttl_hours = "24"
         try:
             if registry is not None:
@@ -610,12 +637,16 @@ class SettingsScreen:
         except Exception:
             mirror_value = ""
 
+        is_narrow = _get_page_width(self.page) < 760
+
+        # На узком экране поле зеркала и кнопка «Применить» — вертикально,
+        # на широком — в одну строку.
         self.mirror_field = ft.TextField(
             label="Своё зеркало (прямой URL на registry.sqlite.gz)",
             hint_text="https://github.com",
             value=mirror_value,
             text_size=13,
-            expand=True,
+            expand=not is_narrow,  # На узком — без expand
             on_submit=self._on_mirror_save,
         )
         self.mirror_save_button = ft.Button(
@@ -623,8 +654,19 @@ class SettingsScreen:
             icon=ft.Icons.SAVE,
             on_click=self._on_mirror_save,
         )
-        switch_value = bool(getattr(registry, "enabled", True)) if registry is not None else True
+        if is_narrow:
+            mirror_row = ft.Column(
+                [self.mirror_field, self.mirror_save_button],
+                spacing=10,
+            )
+        else:
+            mirror_row = ft.Row(
+                [self.mirror_field, self.mirror_save_button],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
 
+        switch_value = bool(getattr(registry, "enabled", True)) if registry is not None else True
         geo_info = get_local_db_info()
         if geo_info is None:
             geo_status_str = "База GeoIP не скачана (определение стран IP отключено)"
@@ -634,7 +676,6 @@ class SettingsScreen:
             geo_status_str = (
                 f"Версия: {geo_info['month']} · {size_mb:.1f} МБ{stale_str} ({geo_info['path']})"
             )
-
         self.geoip_status_text = ft.Text(
             geo_status_str,
             size=13,
@@ -646,7 +687,6 @@ class SettingsScreen:
             icon=ft.Icons.PUBLIC,
             on_click=self._on_update_geoip_settings,
         )
-
         return ft.Column(
             [
                 ft.Text("Единый реестр РКН", size=18, weight=ft.FontWeight.W_500),
@@ -672,11 +712,7 @@ class SettingsScreen:
                     on_change=self._on_ttl_change,
                 ),
                 ft.Text("Своё зеркало (необязательно):", weight=ft.FontWeight.W_500),
-                ft.Row(
-                    [self.mirror_field, self.mirror_save_button],
-                    spacing=10,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
+                mirror_row,
                 ft.Row(
                     [self.registry_update_button, self.registry_progress],
                     spacing=10,
@@ -701,6 +737,7 @@ class SettingsScreen:
             scroll=ft.ScrollMode.AUTO,
             expand=True,
         )
+
     async def _on_update_geoip_settings(self, e):
         if self._geoip_updating:
             return
@@ -757,7 +794,6 @@ class SettingsScreen:
                     text = f"Реестр: {stats.get('total', 0)} доменов"
         except Exception as err:
             text = f"Статистика недоступна: {type(err).__name__}: {err}"
-
         self._last_stats_text = text
         status = getattr(self, "registry_status", None)
         if status is not None:
@@ -852,10 +888,8 @@ class SettingsScreen:
         self.page.update()
 
     # ---------- 5. Вкладка «Пресеты» ----------
-
     def _build_presets_tab(self):
         presets: Dict[str, List[str]] = self._settings.setdefault("presets", dict())
-
         self._preset_name_input = ft.TextField(
             label="Название пресета",
             hint_text="Например: Мои рабочие сервисы",
@@ -867,10 +901,8 @@ class SettingsScreen:
             min_lines=3,
             max_lines=6,
         )
-
         self._presets_list_col = ft.Column(spacing=8)
         self._rebuild_presets_list(presets)
-
         return ft.Column(
             [
                 ft.Text("Пресеты списков доменов", size=18, weight=ft.FontWeight.W_500),
@@ -902,7 +934,6 @@ class SettingsScreen:
                 ft.Text("Сохранённых пресетов пока нет", color=ft.Colors.ON_SURFACE_VARIANT)
             )
             return
-
         for name, doms in presets.items():
             preview = ", ".join(doms[:5]) + (f" и ещё {len(doms) - 5}" if len(doms) > 5 else "")
             self._presets_list_col.controls.append(
@@ -969,7 +1000,6 @@ class SettingsScreen:
             self.page.update()
 
     # ---------- 6. Вкладка «Интерфейс» ----------
-
     def _build_interface_tab(self):
         app_dir = str(get_app_dir())
         return ft.Column(

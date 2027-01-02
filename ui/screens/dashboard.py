@@ -1,8 +1,6 @@
 import asyncio
 from typing import Optional
-
 import flet as ft
-
 from lib.geoip_updater import (
     download_geoip_db,
     get_local_db_info,
@@ -22,7 +20,6 @@ class DashboardScreen:
         self.state = state
         self.registry: Optional[RKNRegistry] = getattr(state, "rkn_registry", None)
         self._initialized = False
-
         self._net_checking = False
         self._rkn_updating = False
         self._geoip_updating = False
@@ -30,10 +27,8 @@ class DashboardScreen:
         # --- Карточки состояния сети ---
         self.dns_status_text = ft.Text("⏳ Проверка...", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ORANGE)
         self.dns_detail_text = ft.Text("Системный резолвер", size=12, color=ft.Colors.ON_SURFACE_VARIANT)
-
         self.doh_status_text = ft.Text("⏳ Проверка...", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ORANGE)
         self.doh_detail_text = ft.Text("Cloudflare / Google DoH", size=12, color=ft.Colors.ON_SURFACE_VARIANT)
-
         self.tspu_status_text = ft.Text("⏳ Проверка...", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ORANGE)
         self.tspu_detail_text = ft.Text("Быстрый зонд доменов", size=12, color=ft.Colors.ON_SURFACE_VARIANT)
 
@@ -73,31 +68,35 @@ class DashboardScreen:
             # только освежаем локальный статус баз (без сети)
             self.page.run_task(self._refresh_db_statuses)
 
+        # Определяем мобильный режим (ширина < 650px)
+        is_mobile = self.page.width is not None and self.page.width < 650
 
-        status_cards = ft.Row(
-            [
-                self._create_status_card(
-                    title="Системный DNS",
-                    icon=ft.Icons.DNS,
-                    status_ctrl=self.dns_status_text,
-                    detail_ctrl=self.dns_detail_text,
-                ),
-                self._create_status_card(
-                    title="Эталонный DoH",
-                    icon=ft.Icons.LOCK_OUTLINE,
-                    status_ctrl=self.doh_status_text,
-                    detail_ctrl=self.doh_detail_text,
-                ),
-                self._create_status_card(
-                    title="Фильтрация (ТСПУ)",
-                    icon=ft.Icons.SHIELD_OUTLINED,
-                    status_ctrl=self.tspu_status_text,
-                    detail_ctrl=self.tspu_detail_text,
-                ),
-            ],
-            spacing=16,
-            wrap=True,
-        )
+        status_cards_list = [
+            self._create_status_card(
+                title="Системный DNS",
+                icon=ft.Icons.DNS,
+                status_ctrl=self.dns_status_text,
+                detail_ctrl=self.dns_detail_text,
+                is_mobile=is_mobile,
+            ),
+            self._create_status_card(
+                title="Эталонный DoH",
+                icon=ft.Icons.LOCK_OUTLINE,
+                status_ctrl=self.doh_status_text,
+                detail_ctrl=self.doh_detail_text,
+                is_mobile=is_mobile,
+            ),
+            self._create_status_card(
+                title="Фильтрация (ТСПУ)",
+                icon=ft.Icons.SHIELD_OUTLINED,
+                status_ctrl=self.tspu_status_text,
+                detail_ctrl=self.tspu_detail_text,
+                is_mobile=is_mobile,
+            ),
+        ]
+
+        # На мобильных рендерим в Column (занимает всю ширину), на десктопе — в Row с wrap
+        status_cards = ft.Column(status_cards_list, spacing=16) if is_mobile else ft.Row(status_cards_list, spacing=16, wrap=True)
 
         quick_actions = ft.Row(
             [
@@ -126,28 +125,29 @@ class DashboardScreen:
             wrap=True,
         )
 
-        databases_section = ft.Row(
-            [
-                self._create_db_card(
-                    title="Единый реестр РКН",
-                    icon=ft.Icons.GAVEL,
-                    info_ctrl=self.rkn_info_text,
-                    progress_ctrl=self.rkn_progress,
-                    progress_label_ctrl=self.rkn_progress_label,
-                    action_btn=self.rkn_update_btn,
-                ),
-                self._create_db_card(
-                    title="База GeoIP (db-ip.com)",
-                    icon=ft.Icons.LANGUAGE,
-                    info_ctrl=self.geoip_info_text,
-                    progress_ctrl=self.geoip_progress,
-                    progress_label_ctrl=self.geoip_progress_label,
-                    action_btn=self.geoip_update_btn,
-                ),
-            ],
-            spacing=16,
-            wrap=True,
-        )
+        databases_list = [
+            self._create_db_card(
+                title="Единый реестр РКН",
+                icon=ft.Icons.GAVEL,
+                info_ctrl=self.rkn_info_text,
+                progress_ctrl=self.rkn_progress,
+                progress_label_ctrl=self.rkn_progress_label,
+                action_btn=self.rkn_update_btn,
+                is_mobile=is_mobile,
+            ),
+            self._create_db_card(
+                title="База GeoIP (db-ip.com)",
+                icon=ft.Icons.LANGUAGE,
+                info_ctrl=self.geoip_info_text,
+                progress_ctrl=self.geoip_progress,
+                progress_label_ctrl=self.geoip_progress_label,
+                action_btn=self.geoip_update_btn,
+                is_mobile=is_mobile,
+            ),
+        ]
+
+        # Аналогичная логика для блока баз данных
+        databases_section = ft.Column(databases_list, spacing=16) if is_mobile else ft.Row(databases_list, spacing=16, wrap=True)
 
         return ft.Column(
             [
@@ -163,11 +163,12 @@ class DashboardScreen:
                                 ),
                             ],
                             spacing=4,
-                            expand=True,
+                            # expand=True убран, так как у родительского Row теперь wrap=True
                         ),
                         self.refresh_net_btn,
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    wrap=True, # Добавлено для корректного переноса на узких экранах
                 ),
                 ft.Divider(),
                 status_cards,
@@ -186,13 +187,13 @@ class DashboardScreen:
     # ============================================================
     # Конструкторы карточек
     # ============================================================
-
     def _create_status_card(
         self,
         title: str,
         icon,
         status_ctrl: ft.Text,
         detail_ctrl: ft.Text,
+        is_mobile: bool = False,
     ) -> ft.Container:
         return ft.Container(
             content=ft.Column(
@@ -212,7 +213,7 @@ class DashboardScreen:
             padding=18,
             border=ft.Border.all(1, ft.Colors.OUTLINE),
             border_radius=10,
-            width=280,
+            width=None if is_mobile else 280, # Адаптивная ширина
         )
 
     def _create_db_card(
@@ -223,6 +224,7 @@ class DashboardScreen:
         progress_ctrl: ft.ProgressBar,
         progress_label_ctrl: ft.Text,
         action_btn: ft.Control,
+        is_mobile: bool = False,
     ) -> ft.Container:
         return ft.Container(
             content=ft.Column(
@@ -245,13 +247,12 @@ class DashboardScreen:
             padding=18,
             border=ft.Border.all(1, ft.Colors.OUTLINE),
             border_radius=10,
-            width=430,
+            width=None if is_mobile else 430, # Адаптивная ширина
         )
 
     # ============================================================
     # Инициализация и проверки
     # ============================================================
-
     async def _init_dashboard(self):
         await asyncio.gather(
             self._refresh_db_statuses(),
@@ -267,7 +268,6 @@ class DashboardScreen:
             return
         self._net_checking = True
         self.refresh_net_btn.disabled = True
-
         self.dns_status_text.value = "⏳ Проверка..."
         self.dns_status_text.color = ft.Colors.ORANGE
         self.doh_status_text.value = "⏳ Проверка..."
@@ -275,7 +275,6 @@ class DashboardScreen:
         self.tspu_status_text.value = "⏳ Проверка..."
         self.tspu_status_text.color = ft.Colors.ORANGE
         self._safe_update()
-
         try:
             await asyncio.gather(
                 self._check_dns_and_doh(),
@@ -291,7 +290,6 @@ class DashboardScreen:
             config = SiteCheckerConfig.quick()
             analyzer = DnsAnalyzer(config)
             res = await analyzer.analyze("github.com")
-
             raw = res.details.get("raw_data", dict())
             sys_data = raw.get("system", dict())
             ref_data = raw.get("reference", dict())
@@ -327,14 +325,12 @@ class DashboardScreen:
                 self.doh_status_text.value = "⚠️ Недоступен"
                 self.doh_status_text.color = ft.Colors.ORANGE
                 self.doh_detail_text.value = ref_data.get("error_msg") or "Нет ответа от DoH"
-
         except Exception as err:
             self.dns_status_text.value = "⚠️ Сбой проверки"
             self.dns_status_text.color = ft.Colors.ORANGE
             self.dns_detail_text.value = f"{type(err).__name__}: {err}"
             self.doh_status_text.value = "❓ Неизвестно"
             self.doh_status_text.color = ft.Colors.GREY_500
-
         self._safe_update()
 
     async def _check_tspu_summary(self):
@@ -383,23 +379,19 @@ class DashboardScreen:
                 self.tspu_status_text.value = "⚠️ Выборочная фильтрация"
                 self.tspu_status_text.color = ft.Colors.ORANGE
                 self.tspu_detail_text.value = f"Часть ресурсов ограничена ({batch_res.total_elapsed_ms:.0f} мс)"
-
         except Exception as err:
             self.tspu_status_text.value = "⚠️ Ошибка зонда"
             self.tspu_status_text.color = ft.Colors.ORANGE
             self.tspu_detail_text.value = f"{type(err).__name__}: {err}"
-
         self._safe_update()
 
     # ============================================================
     # Статус и обновление локальных баз (РКН + GeoIP)
     # ============================================================
-
     async def _refresh_db_statuses(self):
         # 1. Статус реестра РКН
         if self.registry is None:
             self.registry = getattr(self.state, "rkn_registry", None)
-
         if self.registry is not None:
             if not self.registry.enabled:
                 self.rkn_info_text.value = "Сверка с реестром отключена в настройках"
@@ -420,7 +412,6 @@ class DashboardScreen:
                 f"Версия: {geo_info['month']} · {size_mb:.1f} МБ{stale_mark}\n"
                 f"Файл: {geo_info['path']}"
             )
-
         self._safe_update()
 
     def _on_update_rkn(self, e):
@@ -439,7 +430,6 @@ class DashboardScreen:
         self._safe_update()
 
         prev_progress = self.registry.progress
-
         def _on_progress(msg: str, percent: Optional[float] = None, done: bool = False):
             self.rkn_progress.value = percent
             self.rkn_progress_label.value = msg

@@ -10,14 +10,19 @@ APP_DIR_NAME = "dpi-tracker"
 def get_app_dir() -> Path:
     r"""Возвращает единую кроссплатформенную директорию данных приложения.
     - Переменная окружения DPI_TRACKER_HOME (если задана)
+    - Android / iOS (Flet): $FLET_APP_STORAGE_DATA
     - Windows: %APPDATA%\dpi-tracker
     - macOS:   ~/Library/Application Support/dpi-tracker
     - Linux:   $XDG_CONFIG_HOME/dpi-tracker (по умолчанию ~/.config/dpi-tracker)
     """
 
     override = os.environ.get("DPI_TRACKER_HOME", "").strip()
+    flet_data = os.environ.get("FLET_APP_STORAGE_DATA", "").strip()
+
     if override:
         base = Path(override).expanduser()
+    elif flet_data and (sys.platform == "android" or hasattr(sys, "getandroidapilevel") or sys.platform == "ios"):
+        base = Path(flet_data)
     elif sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
         base = (Path(appdata) if appdata else Path.home() / "AppData" / "Roaming") / APP_DIR_NAME
@@ -30,6 +35,7 @@ def get_app_dir() -> Path:
 
     base.mkdir(parents=True, exist_ok=True)
     return base
+
 
 
 def get_registry_db_path() -> Path:
